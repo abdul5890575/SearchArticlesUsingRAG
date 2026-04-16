@@ -6,11 +6,12 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_openai import ChatOpenAI
 from langchain_community.vectorstores import FAISS
 from langchain_community.embeddings import HuggingFaceEmbeddings
+from langchain_core.prompts import ChatPromptTemplate
+from langchain_core.output_parsers import StrOutputParser
+from langchain_core.runnables import RunnablePassthrough, RunnableParallel
 
 from dotenv import load_dotenv
 load_dotenv()
-
-# llm = ChatOpenAI(model="gpt-5-nano")
 
 st.title("Search new articles using URL")
 st.sidebar.title("News article url")
@@ -52,7 +53,43 @@ if query:
             search_type="similarity",
             search_kwargs={"k": 3}
         )
+        
+        llm = ChatOpenAI(model="gpt-5-nano", temperature=0)
 
-        result = retriever.invoke(query)
-        print(result)
-        st.write(result)
+        prompt = ChatPromptTemplate.from_template("""
+        You are a helpful assistant.
+
+        Answer the question using ONLY the context below.
+        If the answer is not in the context, say you don't know.
+
+        Context:
+        {context}
+
+        Question:
+        {input}
+        """)
+    
+        def format_docs(docs):
+            return "\n\n".join(doc.page_content for doc in docs)
+
+        # # Build RAG chain (LCEL style)
+        rag_chain =  RunnableParallel({
+            "answer": (
+                        {
+                            "context": retriever | format_docs,
+                            "input": RunnablePassthrough(),
+                        }
+                        | prompt
+                        | llm
+                        | StrOutputParser()
+                    ),
+            "docs": retriever
+            })
+
+        answer = rag_chain.invoke(query)
+        st.header("Answer")
+        st.write(answer["answer"])
+
+        st.subheader("Sources")
+        for doc in answer["docs"]:
+            st.write(doc.metadata.get("source"))
